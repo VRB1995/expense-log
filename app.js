@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '8';
+  var VERSION = '9';
   var OTHER = '__other__';
   var LS = {
     cfg: 'ea.cfg', lists: 'ea.lists', queue: 'ea.queue', usage: 'ea.usage',
@@ -19,6 +19,17 @@
   }
   function lsSet(key, val) {
     try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { /* storage unavailable */ }
+  }
+
+  // Kept for the current visit only: a refresh (pull down) restores it, a fresh launch starts clean.
+  function ssGet(key, fallback) {
+    try {
+      var v = sessionStorage.getItem(key);
+      return v == null ? fallback : JSON.parse(v);
+    } catch (e) { return fallback; }
+  }
+  function ssSet(key, val) {
+    try { sessionStorage.setItem(key, JSON.stringify(val)); } catch (e) { /* storage unavailable */ }
   }
 
   // ── State ────────────────────────────────────────────────────────────────────────────────
@@ -254,6 +265,7 @@
 
   function showTab(tab) {
     currentTab = tab;
+    ssSet('ea.tab', tab);
     $('tabLog').classList.toggle('on', tab === 'log');
     $('tabRecent').classList.toggle('on', tab === 'recent');
     $('tabHistory').classList.toggle('on', tab === 'history');
@@ -691,10 +703,24 @@
     });
   }
 
+  function histSaveView() {
+    ssSet('ea.histview', { from: hist.from, to: hist.to, order: hist.order, query: hist.query });
+  }
+
   function openHistory() {
     if (!hist.from) {
-      var r = histPresetRange('month');
-      histSetRange(r.from, r.to);
+      var saved = ssGet('ea.histview', null);
+      var dateOk = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d)); };
+      if (saved && dateOk(saved.from) && dateOk(saved.to)) {
+        // a refresh: come back to the same range, order and search
+        hist.order = saved.order === 'desc' ? 'desc' : 'asc';
+        hist.query = String(saved.query || '');
+        $('hSearch').value = hist.query;
+        histSetRange(saved.from, saved.to);
+      } else {
+        var r = histPresetRange('month');
+        histSetRange(r.from, r.to);
+      }
       histFetch(true);
     } else if (Date.now() - hist.fetchedAt > 60000) {
       histFetch(true); // pick up rows pasted into the master sheet since last time
@@ -713,6 +739,7 @@
     if (!from || !to) { hist.error = 'Pick both dates.'; histRender(); return; }
     hist.from = from; hist.to = to;
     histMarkPreset();
+    histSaveView();
     var key = from + '|' + to;
     if (from > to) { hist.error = 'From is after To.'; hist.data = null; hist.key = ''; histRender(); return; }
     if (!force && key === hist.key && hist.data) { hist.error = ''; histRender(); return; }
@@ -948,8 +975,8 @@
     });
     $('hFrom').addEventListener('change', function () { histFetch(false); });
     $('hTo').addEventListener('change', function () { histFetch(false); });
-    $('hSearch').addEventListener('input', function () { hist.query = $('hSearch').value; histRender(); });
-    $('hOrder').addEventListener('click', function () { hist.order = hist.order === 'asc' ? 'desc' : 'asc'; histRender(); });
+    $('hSearch').addEventListener('input', function () { hist.query = $('hSearch').value; histSaveView(); histRender(); });
+    $('hOrder').addEventListener('click', function () { hist.order = hist.order === 'asc' ? 'desc' : 'asc'; histSaveView(); histRender(); });
     $('loadMore').addEventListener('click', loadMore);
     $('settingsSave').addEventListener('click', saveSettings);
     $('addAppBtn').addEventListener('click', function () { addEntry('addApp', 'apps'); });
@@ -966,13 +993,14 @@
 
   function start() {
     if (!cfg) { show('viewSetup'); renderBadge(); return; }
-    showTab('log');
     setDate(todayStr());
     renderSelects(false);
     renderChips();
     renderRecent();
     renderBadge();
     updatePreview();
+    var tab = ssGet('ea.tab', 'log');
+    showTab(tab === 'recent' || tab === 'history' ? tab : 'log');
     sync();
   }
 
