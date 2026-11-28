@@ -56,7 +56,7 @@ label { display: block; font-size: 0.85rem; color: var(--muted); margin: 12px 0 
 label.check { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; font-size: 0.9rem; }
 label.check.big { margin-top: 14px; font-size: 0.95rem; color: var(--text); min-height: 44px; }
 input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--brand); }
-input[type="text"], input[type="url"], input[type="date"], select {
+input[type="text"], input[type="url"], input[type="date"], input[type="search"], select {
   width: 100%; min-height: 48px; padding: 8px 12px; font: inherit; color: var(--text);
   background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
 }
@@ -80,6 +80,8 @@ input:focus, select:focus { outline: 2px solid var(--brand); outline-offset: 1px
 .chip { font: inherit; font-size: 0.9rem; background: var(--chip); color: var(--text); border: 0; border-radius: 16px; padding: 6px 12px; min-height: 36px; }
 
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.two > div { min-width: 0; }
+input[type="date"] { min-width: 0; }
 @media (max-width: 380px) { .two { grid-template-columns: 1fr; } }
 .sel-row { display: flex; gap: 6px; }
 .other { margin-top: 6px; }
@@ -104,6 +106,24 @@ input:focus, select:focus { outline: 2px solid var(--brand); outline-offset: 1px
 .tab { flex: 1; font: inherit; min-height: 44px; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; }
 .tab.on { background: var(--brand); color: var(--brand-text); border-color: var(--brand); font-weight: 600; }
 .btn.wide { width: 100%; margin-top: 10px; }
+
+.presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip.on { background: var(--brand); color: var(--brand-text); }
+.h-tools { display: flex; gap: 8px; margin-top: 12px; }
+.h-tools input { flex: 1; min-width: 0; }
+.h-tools .btn { flex: none; padding: 0 12px; }
+.h-total { font-size: 1.9rem; font-weight: 700; }
+.h-scroll { overflow-x: auto; }
+.h-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.h-table th, .h-table td { border: 1px solid var(--text); padding: 5px 4px; vertical-align: middle; }
+.h-table th { text-align: center; font-weight: 700; font-size: 0.78rem; }
+.h-table td.c { text-align: center; white-space: nowrap; }
+.h-table td.detail { text-align: left; min-width: 100px; }
+.h-table tr.monthly td { background: var(--chip); }
+.h-table .it { padding: 2px 0; word-break: break-word; }
+.h-table .it.nc { color: #1155cc; }
+@media (prefers-color-scheme: dark) { .h-table .it.nc { color: #8ab4f8; } .h-table th, .h-table td { border-color: var(--muted); } }
+.h-flag { font-size: 0.7rem; color: var(--danger); }
 .edit-banner { display: flex; align-items: center; gap: 10px; background: var(--chip); border: 1px solid var(--brand); border-radius: 12px; padding: 8px 8px 8px 14px; margin-bottom: 14px; }
 .edit-banner span { flex: 1; font-size: 0.95rem; }
 .edit-banner .btn { min-height: 40px; }

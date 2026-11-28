@@ -3,11 +3,11 @@
 (function () {
   'use strict';
 
-  var VERSION = '7';
+  var VERSION = '8';
   var OTHER = '__other__';
   var LS = {
     cfg: 'ea.cfg', lists: 'ea.lists', queue: 'ea.queue', usage: 'ea.usage',
-    srv: 'ea.srv', dirty: 'ea.dirty'
+    srv: 'ea.srv', dirty: 'ea.dirty', hist: 'ea.hist'
   };
 
   // ── Storage helpers ──────────────────────────────────────────────────────────────────────
@@ -28,7 +28,9 @@
   var usage = lsGet(LS.usage, {});                                      // item (lowercase) -> times used
   var srv = lsGet(LS.srv, { recent: [], counts: {}, total: 0 });        // last state from the server
   var extra = [];                                                       // older pages loaded with "Load more" (memory only)
-  var currentTab = 'log';                                               // 'log' or 'recent'
+  var currentTab = 'log';                                               // 'log', 'recent' or 'history'
+  var HIST_MIN = '2026-01-01';                                          // History starts with the 2026 tab
+  var hist = { from: '', to: '', order: 'asc', query: '', data: null, key: '', fetchedAt: 0, savedAt: '', error: '', loading: false, offline: false };
   var editReturn = null;                                                // tab to go back to after an edit
   var dirty = lsGet(LS.dirty, false);                                   // lists changed, not yet uploaded
   var dateTouched = false;
@@ -245,8 +247,8 @@
 
   // ── Rendering ────────────────────────────────────────────────────────────────────────────
   function show(view) {
-    ['viewSetup', 'viewLog', 'viewRecent', 'viewSettings'].forEach(function (v) { $(v).hidden = (v !== view); });
-    $('tabs').hidden = !(view === 'viewLog' || view === 'viewRecent');
+    ['viewSetup', 'viewLog', 'viewRecent', 'viewHistory', 'viewSettings'].forEach(function (v) { $(v).hidden = (v !== view); });
+    $('tabs').hidden = !(view === 'viewLog' || view === 'viewRecent' || view === 'viewHistory');
     window.scrollTo(0, 0);
   }
 
@@ -254,8 +256,10 @@
     currentTab = tab;
     $('tabLog').classList.toggle('on', tab === 'log');
     $('tabRecent').classList.toggle('on', tab === 'recent');
-    show(tab === 'recent' ? 'viewRecent' : 'viewLog');
+    $('tabHistory').classList.toggle('on', tab === 'history');
+    show(tab === 'recent' ? 'viewRecent' : tab === 'history' ? 'viewHistory' : 'viewLog');
     if (tab === 'recent') renderRecent();
+    if (tab === 'history') openHistory();
   }
 
   function renderBadge() {
@@ -647,6 +651,147 @@
     });
   }
 
+  // ── History (the master Expenditure sheet, read-only) ───────────────────────────────────
+  function fmtMoney(n) {
+    return Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  }
+
+  function histDateLabel(date, withYear) {
+    var p = String(date).split('-');
+    var d = new Date(+p[0], +p[1] - 1, +p[2]);
+    return d.toLocaleDateString('en-IN', withYear ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
+  }
+
+  // From/To for each quick range, never before the first date History covers.
+  function histPresetRange(name) {
+    var now = new Date();
+    var y = now.getFullYear(), m = now.getMonth();
+    var from, to = todayStr();
+    if (name === 'month') from = dateStr(new Date(y, m, 1));
+    else if (name === 'last') { from = dateStr(new Date(y, m - 1, 1)); to = dateStr(new Date(y, m, 0)); }
+    else if (name === 'three') from = dateStr(new Date(y, m - 2, 1));
+    else from = dateStr(new Date(y, 0, 1));
+    if (from < HIST_MIN) from = HIST_MIN;
+    if (to < HIST_MIN) to = HIST_MIN;
+    return { from: from, to: to };
+  }
+
+  function histSetRange(from, to) {
+    hist.from = from;
+    hist.to = to;
+    $('hFrom').value = from;
+    $('hTo').value = to;
+    histMarkPreset();
+  }
+
+  function histMarkPreset() {
+    document.querySelectorAll('[data-preset]').forEach(function (b) {
+      var r = histPresetRange(b.getAttribute('data-preset'));
+      b.classList.toggle('on', r.from === hist.from && r.to === hist.to);
+    });
+  }
+
+  function openHistory() {
+    if (!hist.from) {
+      var r = histPresetRange('month');
+      histSetRange(r.from, r.to);
+      histFetch(true);
+    } else if (Date.now() - hist.fetchedAt > 60000) {
+      histFetch(true); // pick up rows pasted into the master sheet since last time
+    } else {
+      histRender();
+    }
+  }
+
+  function histCached(key) {
+    var c = lsGet(LS.hist, null);
+    return c && c.key === key ? c : null;
+  }
+
+  function histFetch(force) {
+    var from = $('hFrom').value, to = $('hTo').value;
+    if (!from || !to) { hist.error = 'Pick both dates.'; histRender(); return; }
+    hist.from = from; hist.to = to;
+    histMarkPreset();
+    var key = from + '|' + to;
+    if (from > to) { hist.error = 'From is after To.'; hist.data = null; hist.key = ''; histRender(); return; }
+    if (!force && key === hist.key && hist.data) { hist.error = ''; histRender(); return; }
+    hist.error = '';
+    hist.loading = true;
+    hist.offline = false;
+    histRender();
+    api('history', { from: from, to: to })
+      .then(function (r) {
+        if (hist.from + '|' + hist.to !== key) return; // the dates changed while this was loading
+        hist.data = { days: r.days || [], monthly: r.monthly || [] };
+        hist.key = key;
+        hist.fetchedAt = Date.now();
+        hist.savedAt = nowStr();
+        lsSet(LS.hist, { key: key, data: hist.data, savedAt: hist.savedAt });
+        hist.loading = false;
+        hist.error = '';
+        histRender();
+      })
+      .catch(function (e) {
+        if (hist.from + '|' + hist.to !== key) return;
+        hist.loading = false;
+        var cached = e && e.server ? null : histCached(key);
+        if (cached) {
+          hist.data = cached.data; hist.key = key; hist.savedAt = cached.savedAt; hist.offline = true; hist.error = '';
+        } else {
+          hist.data = null; hist.key = '';
+          hist.error = e && e.server ? e.message : 'History needs a connection.';
+        }
+        histRender();
+      });
+  }
+
+  function histRender() {
+    var status = $('hStatus'), table = $('hTable'), body = $('hBody');
+    $('hOrder').textContent = hist.order === 'asc' ? 'Oldest first' : 'Newest first';
+    body.textContent = '';
+    table.hidden = true;
+    $('hTotal').textContent = '';
+    $('hCounts').textContent = '';
+    $('hNote').textContent = '';
+    if (hist.loading) { status.textContent = 'Loading…'; return; }
+    if (hist.error) { status.textContent = hist.error; return; }
+    if (!hist.data) { status.textContent = ''; return; }
+
+    var res = histBuild(hist.data, { query: hist.query, newestFirst: hist.order === 'desc' });
+    var withYear = hist.from.slice(0, 4) !== hist.to.slice(0, 4);
+    $('hTotal').textContent = '₹' + fmtMoney(res.total);
+    var counts = res.transactions + (res.transactions === 1 ? ' transaction' : ' transactions') + ' · ' +
+      res.days + (res.days === 1 ? ' day' : ' days') + ' · ' + histDateLabel(hist.from, true) + ' – ' + histDateLabel(hist.to, true);
+    $('hCounts').textContent = res.query ? 'matching "' + hist.query.trim() + '" · ' + counts : counts;
+    var notes = [];
+    if (res.blankTotalDays) notes.push(res.blankTotalDays + (res.blankTotalDays === 1 ? ' day has' : ' days have') + ' no Total in the sheet, so their lines are added up.');
+    if (res.flagged) notes.push(res.flagged + (res.flagged === 1 ? ' day differs' : ' days differ') + " from the sheet's own Total (marked).");
+    if (hist.offline) notes.push('Offline: showing what was loaded at ' + hist.savedAt.slice(11, 16) + '.');
+    $('hNote').textContent = notes.join(' ');
+
+    if (!res.rows.length) {
+      status.textContent = res.query ? 'No transactions match "' + hist.query.trim() + '".' : 'No entries for these dates.';
+      return;
+    }
+    status.textContent = '';
+    table.hidden = false;
+    res.rows.forEach(function (row) {
+      var detail = el('td', { 'class': 'detail' });
+      row.items.forEach(function (it) {
+        detail.appendChild(el('div', { 'class': 'it' + (it.counts ? '' : ' nc'), text: it.text }));
+      });
+      var total = el('td', { 'class': 'c' }, [fmtMoney(row.total)]);
+      if (row.flag) total.appendChild(el('div', { 'class': 'h-flag', text: 'sheet: ' + fmtMoney(row.sheetTotal) }));
+      body.appendChild(el('tr', { 'class': row.kind === 'monthly' ? 'monthly' : 'day' }, [
+        el('td', { 'class': 'c', text: row.kind === 'monthly' ? 'Monthly' : histDateLabel(row.date, withYear) }),
+        el('td', { 'class': 'c', text: row.day ? row.day.slice(0, 3) : '' }),
+        detail,
+        total
+      ]));
+    });
+  }
+
   // ── Settings ─────────────────────────────────────────────────────────────────────────────
   function openSettings() {
     working = { apps: lists.apps.slice(), accounts: lists.accounts.slice() };
@@ -793,6 +938,18 @@
     $('settingsBack').addEventListener('click', function () { showTab(currentTab); });
     $('tabLog').addEventListener('click', function () { showTab('log'); });
     $('tabRecent').addEventListener('click', function () { showTab('recent'); });
+    $('tabHistory').addEventListener('click', function () { showTab('history'); });
+    document.querySelectorAll('[data-preset]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var r = histPresetRange(b.getAttribute('data-preset'));
+        histSetRange(r.from, r.to);
+        histFetch(false);
+      });
+    });
+    $('hFrom').addEventListener('change', function () { histFetch(false); });
+    $('hTo').addEventListener('change', function () { histFetch(false); });
+    $('hSearch').addEventListener('input', function () { hist.query = $('hSearch').value; histRender(); });
+    $('hOrder').addEventListener('click', function () { hist.order = hist.order === 'asc' ? 'desc' : 'asc'; histRender(); });
     $('loadMore').addEventListener('click', loadMore);
     $('settingsSave').addEventListener('click', saveSettings);
     $('addAppBtn').addEventListener('click', function () { addEntry('addApp', 'apps'); });

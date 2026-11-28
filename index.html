@@ -21,6 +21,7 @@
   <nav id="tabs" class="tabs" hidden>
     <button id="tabLog" class="tab on" type="button">Log</button>
     <button id="tabRecent" class="tab" type="button">Recent</button>
+    <button id="tabHistory" class="tab" type="button">History</button>
   </nav>
 
   <!-- First run: connect to the backend -->
@@ -110,6 +111,48 @@
     </section>
   </main>
 
+  <!-- History: the master Expenditure sheet, read-only -->
+  <main id="viewHistory" hidden>
+    <section class="card">
+      <div class="presets" role="group" aria-label="Quick ranges">
+        <button class="chip" type="button" data-preset="month">This month</button>
+        <button class="chip" type="button" data-preset="last">Last month</button>
+        <button class="chip" type="button" data-preset="three">Last 3 months</button>
+        <button class="chip" type="button" data-preset="year">This year</button>
+      </div>
+      <div class="two">
+        <div>
+          <label for="hFrom">From</label>
+          <input id="hFrom" type="date" min="2026-01-01">
+        </div>
+        <div>
+          <label for="hTo">To</label>
+          <input id="hTo" type="date" min="2026-01-01">
+        </div>
+      </div>
+      <div class="h-tools">
+        <input id="hSearch" type="search" autocomplete="off" placeholder="Search transactions">
+        <button id="hOrder" class="btn secondary" type="button">Oldest first</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div id="hTotal" class="h-total"></div>
+      <div id="hCounts" class="muted small"></div>
+      <div id="hNote" class="muted small"></div>
+    </section>
+
+    <section class="card">
+      <div id="hStatus" class="muted"></div>
+      <div class="h-scroll">
+        <table id="hTable" class="h-table" hidden>
+          <thead><tr><th>Date</th><th>Day</th><th>Detailed Expenditure</th><th>Total Expenditure</th></tr></thead>
+          <tbody id="hBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
   <!-- Settings -->
   <main id="viewSettings" hidden>
     <section class="card">
@@ -142,6 +185,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="line.js"></script>
+  <script src="history.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
