@@ -18,6 +18,11 @@
     <button id="btnSettings" class="icon-btn" type="button" aria-label="Settings">⚙</button>
   </header>
 
+  <nav id="tabs" class="tabs" hidden>
+    <button id="tabLog" class="tab on" type="button">Log</button>
+    <button id="tabRecent" class="tab" type="button">Recent</button>
+  </nav>
+
   <!-- First run: connect to the backend -->
   <main id="viewSetup" hidden>
     <section class="card">
@@ -89,15 +94,20 @@
       </div>
     </section>
 
-    <section class="card">
-      <h2>Last 5 entries</h2>
-      <div id="recent" class="recent"></div>
-    </section>
-
     <div class="bar">
       <button id="nothing" class="btn secondary" type="button">Nothing today</button>
       <button id="save" class="btn primary" type="button" disabled>Save</button>
     </div>
+  </main>
+
+  <!-- Recent: the latest changes, newest first -->
+  <main id="viewRecent" hidden>
+    <section class="card">
+      <h2>Recent changes</h2>
+      <p class="muted small">Newest change first. The pencil opens an entry on the Log tab.</p>
+      <div id="recent" class="recent"></div>
+      <button id="loadMore" class="btn secondary wide" type="button" hidden>Load more</button>
+    </section>
   </main>
 
   <!-- Settings -->

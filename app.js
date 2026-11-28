@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '6';
+  var VERSION = '7';
   var OTHER = '__other__';
   var LS = {
     cfg: 'ea.cfg', lists: 'ea.lists', queue: 'ea.queue', usage: 'ea.usage',
@@ -26,7 +26,10 @@
   var lists = lsGet(LS.lists, { apps: [], accounts: [], items: [] });
   var queue = lsGet(LS.queue, []);                                      // entries waiting to upload
   var usage = lsGet(LS.usage, {});                                      // item (lowercase) -> times used
-  var srv = lsGet(LS.srv, { recent: [], counts: {} });                  // last state from the server
+  var srv = lsGet(LS.srv, { recent: [], counts: {}, total: 0 });        // last state from the server
+  var extra = [];                                                       // older pages loaded with "Load more" (memory only)
+  var currentTab = 'log';                                               // 'log' or 'recent'
+  var editReturn = null;                                                // tab to go back to after an edit
   var dirty = lsGet(LS.dirty, false);                                   // lists changed, not yet uploaded
   var dateTouched = false;
   var touched = { app: false, account: false };                         // user picked a value in this dropdown
@@ -119,7 +122,8 @@
       lists.items = st.items || lists.items;
     }
     lsSet(LS.lists, lists);
-    srv = { recent: st.recent || [], counts: st.counts || {} };
+    srv = { recent: st.recent || [], counts: st.counts || {}, total: st.recentTotal || 0 };
+    extra = []; // pages loaded earlier are stale once the first page changed
     lsSet(LS.srv, srv);
     // Rebuild the dropdowns only when the lists really changed, so a background refresh never
     // touches the form the user is looking at.
@@ -241,8 +245,17 @@
 
   // ── Rendering ────────────────────────────────────────────────────────────────────────────
   function show(view) {
-    ['viewSetup', 'viewLog', 'viewSettings'].forEach(function (v) { $(v).hidden = (v !== view); });
+    ['viewSetup', 'viewLog', 'viewRecent', 'viewSettings'].forEach(function (v) { $(v).hidden = (v !== view); });
+    $('tabs').hidden = !(view === 'viewLog' || view === 'viewRecent');
     window.scrollTo(0, 0);
+  }
+
+  function showTab(tab) {
+    currentTab = tab;
+    $('tabLog').classList.toggle('on', tab === 'log');
+    $('tabRecent').classList.toggle('on', tab === 'recent');
+    show(tab === 'recent' ? 'viewRecent' : 'viewLog');
+    if (tab === 'recent') renderRecent();
   }
 
   function renderBadge() {
@@ -354,13 +367,22 @@
     $('dYesterday').classList.toggle('on', d === yesterdayStr());
   }
 
+  // "updated 28 Nov, 14:05" from a 'YYYY-MM-DD HH:mm:ss' stamp.
+  function changedLabel(stamp) {
+    var m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(stamp || '');
+    if (!m) return '';
+    var d = new Date(+m[1], +m[2] - 1, +m[3]);
+    return 'updated ' + d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ', ' + m[4] + ':' + m[5];
+  }
+
   function renderRecent() {
-    // What the list shows = what the server sent, with the waiting edits and deletes applied, plus
-    // the entries that have not uploaded yet.
+    // What the list shows = what the server sent (first page plus any "Load more" pages), with the
+    // waiting edits and deletes applied, and the entries that have not uploaded yet on top.
     var asRow = function (q) {
       return {
         id: q.id, date: q.date, line: buildLine(q) || '', pending: true,
-        item: q.item, app: q.app, account: q.account, counts: q.counts, amountText: q.amountText
+        item: q.item, app: q.app, account: q.account, counts: q.counts, amountText: q.amountText,
+        updatedAt: q.updatedAt || q.loggedAt
       };
     };
     var adds = {}, edits = {}, deleted = {};
@@ -370,16 +392,24 @@
       else if (op === 'update') edits[q.id] = q;
       else deleted[q.id] = true;
     });
-    var synced = (srv.recent || [])
-      .filter(function (r) { return !adds[r.id] && !deleted[r.id]; })
-      .map(function (r) { return edits[r.id] ? asRow(edits[r.id]) : r; });
-    var pending = queue.filter(function (q) { return (q.op || 'add') === 'add'; }).map(asRow);
-    var all = synced.concat(pending).slice(-5).reverse();
+    var seen = {};
+    var server = (srv.recent || []).concat(extra).filter(function (r) {
+      if (seen[r.id]) return false;
+      seen[r.id] = true;
+      return !adds[r.id] && !edits[r.id] && !deleted[r.id];
+    });
+    var waiting = queue.filter(function (q) { return (q.op || 'add') !== 'delete'; }).map(asRow);
+    waiting.sort(function (a, b) { return a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0; });
+    var all = waiting.concat(server);
+
     var box = $('recent');
     box.textContent = '';
+    var loaded = (srv.recent || []).length + extra.length;
+    $('loadMore').hidden = !((srv.total || 0) > loaded);
     if (!all.length) { box.appendChild(el('div', { 'class': 'empty', text: 'Nothing logged yet.' })); return; }
     all.forEach(function (r) {
-      var meta = prettyDate(r.date) + (r.pending ? ' · waiting to upload' : '');
+      var changed = changedLabel(r.updatedAt);
+      var meta = prettyDate(r.date) + (changed ? ' · ' + changed : '') + (r.pending ? ' · waiting to upload' : '');
       // "Nothing" entries are deleted and re-added instead; an entry from before the backend
       // update has no fields to edit yet.
       var canEdit = r.item !== NOTHING && r.amountText !== undefined;
@@ -393,6 +423,17 @@
       row.appendChild(el('button', { 'class': 'act', type: 'button', 'aria-label': 'Delete entry', text: '🗑', onclick: function () { removeEntry(r); } }));
       box.appendChild(row);
     });
+  }
+
+  function loadMore() {
+    var have = (srv.recent || []).length + extra.length;
+    api('list', { offset: have, limit: 50 })
+      .then(function (r) {
+        extra = extra.concat(r.entries || []);
+        srv.total = r.total;
+        renderRecent();
+      })
+      .catch(function () { toast('Could not load more. Check your connection.', 4000); });
   }
 
   // ── Actions ──────────────────────────────────────────────────────────────────────────────
@@ -493,6 +534,8 @@
   }
 
   function startEdit(r) {
+    editReturn = currentTab;
+    showTab('log');
     editing = { id: r.id, date: r.date };
     $('amount').value = r.amountText || '';
     $('item').value = r.item || '';
@@ -515,6 +558,8 @@
     resetForm();
     setDate(todayStr());
     renderRecent();
+    if (editReturn === 'recent') showTab('recent');
+    editReturn = null;
   }
 
   function saveEdit() {
@@ -528,7 +573,8 @@
       amountText: e.amountText.replace(/\s+/g, ''),
       app: e.app,
       account: e.account,
-      counts: e.counts
+      counts: e.counts,
+      updatedAt: nowStr()
     };
     var label = prettyDate(entry.date);
     rememberChoices(e);
@@ -671,7 +717,7 @@
       lsSet(LS.lists, lists); lsSet(LS.dirty, true);
     }
     renderSelects(false);
-    show('viewLog');
+    showTab(currentTab);
     renderBadge();
     toast('Settings saved');
     if (connChanged || listsChanged) sync();
@@ -705,7 +751,7 @@
 
   function wire() {
     $('btnSettings').addEventListener('click', function () {
-      if ($('viewSettings').hidden) openSettings(); else show('viewLog');
+      if ($('viewSettings').hidden) openSettings(); else showTab(currentTab);
     });
     $('setupSave').addEventListener('click', saveSetup);
     $('amount').addEventListener('input', updatePreview);
@@ -744,7 +790,10 @@
     $('save').addEventListener('click', save);
     $('editCancel').addEventListener('click', endEdit);
     $('nothing').addEventListener('click', logNothing);
-    $('settingsBack').addEventListener('click', function () { show('viewLog'); });
+    $('settingsBack').addEventListener('click', function () { showTab(currentTab); });
+    $('tabLog').addEventListener('click', function () { showTab('log'); });
+    $('tabRecent').addEventListener('click', function () { showTab('recent'); });
+    $('loadMore').addEventListener('click', loadMore);
     $('settingsSave').addEventListener('click', saveSettings);
     $('addAppBtn').addEventListener('click', function () { addEntry('addApp', 'apps'); });
     $('addAccountBtn').addEventListener('click', function () { addEntry('addAccount', 'accounts'); });
@@ -760,7 +809,7 @@
 
   function start() {
     if (!cfg) { show('viewSetup'); renderBadge(); return; }
-    show('viewLog');
+    showTab('log');
     setDate(todayStr());
     renderSelects(false);
     renderChips();
